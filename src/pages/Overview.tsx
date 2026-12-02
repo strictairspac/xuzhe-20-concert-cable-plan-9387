@@ -6,8 +6,8 @@ import { useWorkspace } from '../store'
 import PlotPanel from '../components/PlotPanel'
 
 export default function Overview() {
-  const { items, runs, handoffs } = useWorkspace()
-  const current = runs[0] || { result: evaluate(items, scenarios[0].values) }
+  const { items, runs, handoffs, reels, picks } = useWorkspace()
+  const current = runs[0] || { result: evaluate(items, scenarios[0].values, reels, picks) }
   return <main>
     <section className="hero">
       <div className="hero-copy">

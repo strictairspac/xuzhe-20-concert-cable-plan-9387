@@ -13,4 +13,37 @@ export type Parameters = Record<string, InputValue>
 export type Role = 'operator' | 'reviewer' | 'reader'
 export type Snapshot = { id: string; at: string; scenario: string; parameters: Parameters; inputs: string[]; result: Result }
 export type Handoff = { runId: string; at: string; note: string }
-export type State = { items: Item[]; runs: Snapshot[]; handoffs: Handoff[]; role: Role }
+
+/** 同一批线盘。length 是本次装台开始时可裁的余长。 */
+export type Reel = { id: string; name: string; batch: string; length: number; note?: string }
+
+/** 一条线路确认领料后固定下来的盘号、米数和走线。 */
+export type Pick = {
+  lineId: string
+  lineName: string
+  attemptId: string
+  at: string
+  reelId: string
+  meters: number
+  routeMeters: number
+  edges: string[]
+  routeLabel: string
+}
+
+/** 一次批量确认。entries 是本批已写入的领料，中途中断后可据此恢复。 */
+export type PickupAttempt = {
+  id: string
+  at: string
+  lineIds: string[]
+  entries: Pick[]
+}
+
+export type State = {
+  items: Item[]
+  runs: Snapshot[]
+  handoffs: Handoff[]
+  reels: Reel[]
+  picks: Pick[]
+  attempts: PickupAttempt[]
+  role: Role
+}

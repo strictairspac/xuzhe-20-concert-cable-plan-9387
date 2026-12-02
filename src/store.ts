@@ -9,4 +9,9 @@ export function useWorkspace() {
   return useStore(store).state
 }
 
+export function useWorkspaceStore() {
+  return useStore(store)
+}
+
 export { workspace }
+export { planFor } from './core/state'

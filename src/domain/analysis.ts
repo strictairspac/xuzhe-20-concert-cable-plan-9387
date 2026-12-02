@@ -1,41 +1,72 @@
-import { shortestEdgePath } from './route'
-import type { Edge } from './route'
+import { allocateRoutes } from './route'
+import { availableCapacities, lineDemands, planReels } from './pickup'
+import type { Pick, Reel } from '../core/types'
+import { pickedMetersByReel } from '../core/pickmeters'
 import type { Finding, Item, Parameters, Result } from '../core/types'
 
-export function evaluate(items: Item[], parameters: Parameters): Result {
-  const edges: Edge[] = items.filter(item => item.values.type === '线槽').map(item => ({
-    id: item.id, label: item.name, from: String(item.values.from).trim(), to: String(item.values.to).trim(),
-    length: Number(item.values.length), quota: Math.floor(Number(item.values.quota)), path: String(item.values.path),
-  })).filter(edge => edge.from !== edge.to && (parameters.north !== '封闭' || edge.path !== '北通道'))
-  const signals = items.filter(item => item.values.type === '线路').sort((a, b) => Number(a.values.quota) - Number(b.values.quota))
+export function evaluate(items: Item[], parameters: Parameters, reels: Reel[] = [], picks: Pick[] = []): Result {
+  const pickedMeters = pickedMetersByReel(picks)
+  const { edges, routes } = allocateRoutes(items, parameters)
+  const demands = lineDemands(items, parameters)
+  const capacities = availableCapacities(reels, pickedMeters)
+  // 已领线路的盘号和米数固定，不参与重排；只给未领的线路找齐全批余长。
+  const fixed = new Set(picks.map(pick => pick.lineId))
+  const plan = planReels(demands.filter(demand => !fixed.has(demand.lineId)), capacities)
+  const pickedRoute = new Map(picks.map(pick => [pick.lineId, pick]))
   const occupation = new Map<string, number>()
-  let count = 0
-  let longest = 0
-  const findings: Finding[] = []
-  for (const signal of signals) {
-    const available = edges.filter(edge => (occupation.get(edge.id) ?? 0) < edge.quota)
-    const from = String(signal.values.from).trim()
-    const to = String(signal.values.to).trim()
-    const path = from === to ? undefined : shortestEdgePath(available, from, to, Number(signal.values.length) - Number(parameters.allowance), Number(parameters.penalty))
-    if (!path) {
-      findings.push({ id: signal.id, title: signal.name, detail: from + ' → ' + to + ' 无满足余量与线盘长度的可用路径。', value: '待改线', tone: 'warn' })
-      continue
-    }
-    for (const edge of path.edges) occupation.set(edge.id, (occupation.get(edge.id) ?? 0) + 1)
-    count++
-    longest = Math.max(longest, path.meters)
-    findings.push({ id: signal.id, title: signal.name, detail: path.edges.map(edge => edge.label).join(' → '), value: path.meters + ' m', tone: 'good' })
+  for (const route of routes) {
+    if (!route.found) continue
+    for (const id of route.edgeIds) occupation.set(id, (occupation.get(id) ?? 0) + 1)
   }
-  const open = signals.length - count
+  const count = plan.lines.length + picks.filter(pick => demands.some(demand => demand.lineId === pick.lineId)).length
+  const longest = Math.max(0, ...plan.lines.map(line => line.routeMeters), ...picks.map(pick => pick.routeMeters))
+  const findings: Finding[] = []
+  for (const demand of demands) {
+    const placed = plan.lines.find(line => line.lineId === demand.lineId)
+    const pick = pickedRoute.get(demand.lineId)
+    if (pick) {
+      findings.push({
+        id: pick.lineId, title: pick.lineName,
+        detail: pick.routeLabel + ' · ' + pick.reelId + ' 已领 ' + pick.meters + ' m（沿途 ' + pick.routeMeters + ' m）',
+        value: pick.routeMeters + ' m', tone: 'good',
+      })
+    } else if (placed) {
+      findings.push({
+        id: placed.lineId, title: placed.name,
+        detail: placed.routeLabel + ' · ' + placed.reelId + ' 裁 ' + placed.required + ' m（沿途 ' + placed.routeMeters + ' m + 余量 ' + placed.allowance + ' m）',
+        value: placed.routeMeters + ' m', tone: 'good',
+      })
+    } else if (!demand.routed) {
+      findings.push({ id: demand.lineId, title: demand.name, detail: demand.from + ' → ' + demand.to + ' 无满足余量与线盘长度的可用路径。', value: '待改线', tone: 'warn' })
+    } else {
+      findings.push({
+        id: demand.lineId, title: demand.name,
+        detail: demand.routeLabel + ' · 需裁 ' + demand.required + ' m，整批线盘没有足够余长，可换盘或补盘。',
+        value: '缺盘位', tone: 'warn',
+      })
+    }
+  }
+  const open = demands.length - count
   return {
-    headline: !signals.length ? '没有入选信号端口' : open ? open + ' 条信号待安排' : '可铺设全部入选信号',
-    summary: '按优先级依次分配，每条路径经过的线槽会预占一格。卷长预留直接计入可用长度。',
+    headline: !demands.length ? '没有入选信号端口' : plan.complete ? (demands.length + ' 条信号已配齐全批线盘') : open + ' 条信号待安排',
+    summary: plan.complete
+      ? '同一批线盘的余长已覆盖全部线路；每条线路按沿途实长加两端余量一次裁足，配盘编号见下方。'
+      : '按优先级依次分配走线并从同批线盘裁线；余长不足的线路会标出缺盘位，可换盘或补盘后再算。',
     metrics: [
-      { label: '已分配', value: String(count), detail: '具备完整路径' },
+      { label: '已配盘', value: count + ' / ' + demands.length, detail: plan.complete ? '整批可一次裁齐' : open + ' 条缺盘位' },
       { label: '最长路径', value: longest + ' m', detail: '实际经过的线槽长度' },
+      { label: '盘余长', value: String(capacities.reduce((sum, reel) => sum + reel.capacity, 0)) + ' m', detail: '同一批 ' + capacities.length + ' 盘可用' },
       { label: '满槽', value: String(edges.filter(edge => occupation.get(edge.id) === edge.quota).length), detail: '没有剩余线位' },
     ],
     findings,
-    plot: { title: '启用线槽的占位与容量', unit: '根', variant: 'stack', marks: edges.map(edge => ({ label: edge.label, value: occupation.get(edge.id) ?? 0, limit: edge.quota })) },
+    plot: {
+      title: '线盘余长与线路所需',
+      unit: 'm',
+      variant: 'range',
+      marks: [
+        ...capacities.map(reel => ({ label: reel.id, value: plan.capacityLeft[reel.id] ?? reel.capacity, limit: reel.capacity, group: reel.name })),
+        ...demands.filter(demand => demand.routed).map(demand => ({ label: demand.name, value: demand.required, group: '每条线路' })),
+      ],
+    },
   }
 }

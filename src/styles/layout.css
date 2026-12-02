@@ -75,3 +75,7 @@ html[data-industry="3"] .hero-figure { background: color-mix(in oklch, var(--acc
   .filters { grid-template-columns: 1fr 1fr; }
   .filters small { grid-column: 1 / -1; }
 }
+.pickup-block { margin-top: 22px; }
+.resume-note { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 12px 15px; margin: 12px 0; border: 1px solid var(--warn); background: var(--panel-strong); }
+.resume-note strong { display: block; }
+.resume-note small { display: block; line-height: 1.45; }
